@@ -222,6 +222,12 @@ describe('cli', () => {
     expect(r.code).toBe(1)
     expect(r.err.join('\n')).toContain('update')
   })
+  it.each(['--help', '-h', 'help'])('%s prints usage to stdout and exits 0', async flag => {
+    const r = await run([flag])
+    expect(r.code).toBe(0)
+    expect(r.out.join('\n')).toMatch(/usage: u-chan/)
+    expect(r.err).toEqual([])
+  })
   it('unknown command prints usage and exits 1', async () => {
     const r = await run([])
     expect(r.code).toBe(1)

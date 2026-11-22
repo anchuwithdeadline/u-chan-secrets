@@ -27,7 +27,7 @@ import { runGithubCli } from './client/github.js'
 import { ensureServiceBitwardenLogin, serviceBwPaths, serviceBwRunner } from './platform/service-bw-login.js'
 import type { GithubApi } from './github/policy.js'
 
-const USAGE = 'usage: u-chan start | install [--mode <easy|hardcore>] [--phrase <phrase>] | uninstall | unlock | lock | mode <easy|hardcore> | import-v1 [path] | audit [limit] | update [--check] [--json] | doctor [--json] | manage'
+const USAGE = 'usage: u-chan start | install [--mode <easy|hardcore>] [--phrase <phrase>] | uninstall | unlock | lock | mode <easy|hardcore> | import-v1 [path] | audit [limit] | update [--check] [--json] | doctor [--json] | manage | setup [--apply] | allow --login-url <https-url> | discord (see README)'
 
 /** AI client CLIs on PATH. Detection only runs `where`/`which`; it never executes the clients themselves. */
 export function detectClients(platform: NodeJS.Platform = process.platform): Promise<SetupClient[]> {
@@ -110,6 +110,10 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
     if (result.ok) d.out(result.message)
     else d.err(result.message)
     return result.ok ? 0 : 1
+  }
+  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h' || argv[0] === 'help')) {
+    d.out(USAGE)
+    return 0
   }
   const [cmd, arg, ...rest] = argv
   let call: (() => Promise<ToolResult>) | undefined
@@ -218,6 +222,7 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
     return doctorExitCode(report) === 1 || report.checks.some(c => c.id === 'vault' && c.nextAction === 'Run u-chan unlock.') ? 1 : 0
   }
   if (cmd === 'doctor' && (arg === undefined || arg === '--json') && rest.length === 0) {
+    if (arg === undefined) d.err('Running checks (can take up to a minute)...')
     const r = await doctor()
     if (arg === '--json') d.out(JSON.stringify(r))
     else printDoctor(r)
