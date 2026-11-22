@@ -144,7 +144,13 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
     },
   }))
   const startBrowser = d.startBrowser ?? launchBrowser
-  const printDoctor = (r: DiagnosticReport) => d.out(r.checks.map(c => `${c.state.toUpperCase()} ${c.id}: ${c.message}${c.nextAction ? ' ' + c.nextAction : ''}`).join('\n'))
+  const printDoctor = (r: DiagnosticReport) => {
+    d.out(r.checks.map(c => `${c.state.toUpperCase()} ${c.id}: ${c.message}${c.nextAction ? ' ' + c.nextAction : ''}`).join('\n'))
+    const failing = new Set(r.checks.filter(c => c.state === 'fail').map(c => c.id))
+    if (['service_browser', 'chrome', 'browser_identity', 'playwright'].some(id => failing.has(id))) {
+      d.out('Quick fix for the browser checks: u-chan setup --apply --start-browser (add --replace-existing to replace the Playwright MCP registration), then restart the AI session.')
+    }
+  }
   if (cmd === 'allow') {
     const proposal = parseAllowArgs(argv.slice(1))
     if (!proposal) { d.err('usage: u-chan allow [<domain>] --login-url <https-url> [--item <name|id>] [--once|--minutes <1..1440>|--permanent] [--success-url <https-url>|--success-selector <selector>]'); return 1 }
