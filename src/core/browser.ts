@@ -131,10 +131,32 @@ export class CdpBrowserProvider implements BrowserProvider {
   }
 }
 
+// Only inspect already open tabs. A cookie or the login form alone cannot establish authentication.
+export async function matchesOpenTab(context: BrowserContext, entry: AllowEntry, signal: AbortSignal): Promise<boolean> {
+  if (!entry.success || ('url' in entry.success && entry.success.url === entry.loginUrl)) return false
+  const allowed = (url: string) => isHostAllowed(entry, url)
+  for (const page of context.pages()) {
+    signal.throwIfAborted()
+    if (!allowed(page.url())) continue
+    const before = page.url()
+    if (await waitForLoginSuccess(page, entry.success, allowed, signal, 0) && page.url() === before && !page.isClosed()) return true
+  }
+  return false
+}
+
 /** Receives filtered session state and checks approved evidence in the user's dedicated browser over CDP. */
 export class CdpSessionTarget implements SessionTarget {
   private selectedBrowser: BrowserKind = 'chrome'
   constructor(private readonly provider: CdpBrowserProvider, private readonly options: { hostCheck?: (entry: AllowEntry, url: string) => boolean; verifyTimeoutMs?: number } = {}) {}
+
+  async existing(entry: AllowEntry, browser: BrowserKind, signal: AbortSignal): Promise<boolean> {
+    try {
+      return await this.provider.withContext(ctx => matchesOpenTab(ctx, entry, signal), signal, browser)
+    } catch {
+      signal.throwIfAborted()
+      throw new UserFacingError('Cannot inspect the selected dedicated browser. Run u-chan doctor.', 'browser_unavailable')
+    } finally { await this.provider.disconnect() }
+  }
 
   async bindBrowser(browser: BrowserKind): Promise<boolean> {
     if (browser !== 'chrome' && browser !== 'edge') return false

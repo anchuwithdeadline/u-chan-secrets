@@ -44,8 +44,21 @@ function simple(entry: any, name: string): boolean {
     name !== 'u_chan_secrets' || (LEGACY_ENV.includes(key) ? false : key === 'U_CHAN_BROWSER' ? value !== 'chrome' && value !== 'edge' : key === 'U_CHAN_CDP' ? !safeCdpOrigin(value) : true)))) return false
   const command = basename(t.command.replaceAll('\\', '/')).toLowerCase()
   if (name === 'u_chan_secrets') return ['node', 'node.exe'].includes(command) && t.args.length === 1 && /(?:^|[\\/])index\.js$/.test(t.args[0])
-  return ['npx', 'npx.cmd', 'npx.exe'].includes(command) && /^@playwright\/mcp(?:@[^\s]+)?$/.test(t.args[0] ?? '')
-    && (t.args.length === 1 || (t.args.length === 3 && t.args[1] === '--cdp-endpoint' && !!safeCdpOrigin(t.args[2])))
+  return simplePlaywright(command, t.args, 'codex')
+}
+
+export function playwrightRegistration(o: Pick<CodexSetupOptions, 'nodePath' | 'entryPath' | 'endpoint'>, agent: 'codex' | 'claude') {
+  const launcher = o.entryPath.replace(/index\.js$/, 'u-chan-playwright.js')
+  return { command: o.nodePath, args: [launcher, '--agent', agent, '--cdp-endpoint', safeCdpOrigin(o.endpoint)!] }
+}
+
+export function simplePlaywright(command: string, args: string[], agent: 'codex' | 'claude'): boolean {
+  if (['node', 'node.exe'].includes(command)) {
+    return args.length === 5 && /(?:^|[\\/])u-chan-playwright\.js$/.test(args[0]) &&
+      args[1] === '--agent' && args[2] === agent && args[3] === '--cdp-endpoint' && !!safeCdpOrigin(args[4])
+  }
+  return ['npx', 'npx.cmd', 'npx.exe'].includes(command) && /^@playwright\/mcp(?:@[^\s]+)?$/.test(args[0] ?? '')
+    && (args.length === 1 || (args.length === 3 && args[1] === '--cdp-endpoint' && !!safeCdpOrigin(args[2])))
 }
 
 async function backup(configDir: string): Promise<string | undefined> {
@@ -84,7 +97,7 @@ export async function configureCodex(o: CodexSetupOptions, injected?: CodexSetup
     if (await d.elevated()) return result('unavailable', 'Run setup from a non-administrator desktop terminal.')
     const desired = [
       { name: 'u_chan_secrets', command: o.nodePath, args: [o.entryPath] },
-      { name: 'playwright', command: 'npx', args: ['@playwright/mcp@latest', '--cdp-endpoint', safeCdpOrigin(o.endpoint)!] },
+      { name: 'playwright', ...playwrightRegistration(o, 'codex') },
     ]
     const pending: { entry: typeof desired[number]; replace: boolean }[] = []
     for (const entry of desired) {

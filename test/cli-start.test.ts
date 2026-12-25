@@ -4,10 +4,10 @@ import type { DiagnosticReport } from '../src/core/doctor.js'
 const report = (vaultNext = ''): DiagnosticReport => ({ version: 1, checks: [{ id: 'vault', state: 'pass', required: true, message: 'Checked.', nextAction: vaultNext }] })
 function fixture(vault: string) {
   const unlock = vi.fn(async () => ({ ok: true, message: 'Vault unlocked.' }))
-  const diagnose = vi.fn(async () => ({ ok: true, message: JSON.stringify({ vault }) }))
+  const status = vi.fn(async () => ({ ok: vault === 'unlocked', message: 'vault: ' + vault + '; mode: easy' }))
   const out = vi.fn(), err = vi.fn()
   // An unused port keeps the real CDP probe failing, so start always asks for a launch.
-  const deps = { connect: vi.fn(() => ({ diagnose, unlock }) as any), startBrowser: vi.fn(async () => true), doctor: vi.fn(async () => report()),
+  const deps = { connect: vi.fn(() => ({ status, unlock }) as any), startBrowser: vi.fn(async () => true), doctor: vi.fn(async () => report()),
     env: { U_CHAN_BROWSER: 'chrome', U_CHAN_CDP: 'http://127.0.0.1:1' }, platform: 'win32' as const, readFile: vi.fn(), out, err }
   return { deps, unlock, out, err }
 }
@@ -32,7 +32,7 @@ it('skips unlock when already unlocked and fails when the vault stays locked', a
 it('reports a browser launch failure, skips unlock for an unreachable service, and refuses other platforms or arguments', async () => {
   const f = fixture('locked')
   f.deps.startBrowser.mockResolvedValue(false)
-  f.deps.connect.mockImplementation(() => ({ diagnose: async () => { throw new Error('down') }, unlock: f.unlock }) as any)
+  f.deps.connect.mockImplementation(() => ({ status: async () => { throw new Error('down') }, unlock: f.unlock }) as any)
   await main(['start'], f.deps)
   expect(f.err.mock.calls.flat().join('\n')).toContain('could not start')
   expect(f.unlock).not.toHaveBeenCalled()
@@ -70,4 +70,14 @@ it('start prints no reinstall steps when the incompatible plan is not a Windows 
   const err = f.err.mock.calls.flat().join('\n')
   expect(err).toContain('Update: available but unsupported_platform.')
   expect(err).not.toContain('Trusted reinstall')
+})
+
+it('reports an unlocked vault and returns 2 for an unknown required check', async () => {
+  const f = fixture('unlocked')
+  const result = report()
+  result.checks[0].state = 'unknown'
+  f.deps.doctor.mockResolvedValue(result)
+  expect(await main(['start'], f.deps)).toBe(2)
+  expect(f.out).toHaveBeenCalledWith('Vault: unlocked.')
+  expect(f.deps.doctor).toHaveBeenCalledTimes(1)
 })

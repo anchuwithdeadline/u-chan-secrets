@@ -14,6 +14,9 @@ export class IsolatedLogin implements LoginRunner {
   private browser?: Browser
   private cancellation?: () => Promise<void>
   constructor(private readonly o: { launch: () => Promise<Browser>; target: SessionTarget; timeoutMs?: number; hostCheck?: (url: string) => boolean }) {}
+  async existing(entry: AllowEntry, browser: BrowserKind, signal: AbortSignal): Promise<boolean> {
+    return this.o.target.existing?.(entry, browser, signal) ?? false
+  }
   async cancel(): Promise<void> {
     if (this.cancellation) await this.cancellation()
     else await this.o.target.cancel?.()
@@ -100,7 +103,7 @@ export class IsolatedLogin implements LoginRunner {
       throw e
     } finally {
       if (signal.aborted) await stop()
-      else await closeContext()
+      else await Promise.allSettled([closeContext(), this.o.target.cancel?.()])
       await network?.close()
       this.cancellation = undefined
     }

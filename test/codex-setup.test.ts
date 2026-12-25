@@ -57,7 +57,7 @@ it('backs up bytes before adding missing entries using argument arrays', async (
   expect(result).toMatchObject({ state: 'ready', changed: true })
   expect(await readFile(result.backupPath!, 'utf8')).toBe(f.original)
   expect(f.calls).toContainEqual(['mcp', 'add', 'u_chan_secrets', '--', f.options.nodePath, f.options.entryPath])
-  expect(f.calls).toContainEqual(['mcp', 'add', 'playwright', '--', 'npx', '@playwright/mcp@latest', '--cdp-endpoint', f.options.endpoint])
+  expect(f.calls).toContainEqual(['mcp', 'add', 'playwright', '--', f.options.nodePath, 'C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'codex', '--cdp-endpoint', f.options.endpoint])
   expect(JSON.stringify(result)).not.toContain('SECRET_SENTINEL')
   expect(JSON.stringify(f.calls)).not.toContain('SECRET_SENTINEL')
 })
@@ -91,7 +91,7 @@ it('leaves matching entries alone and replaces only recognized simple entries', 
   const result = await configureCodex({ ...f.options, apply: true, replaceExisting: true }, f.deps)
   expect(result).toMatchObject({ state: 'ready', changed: true })
   expect(f.calls).toContainEqual(['mcp', 'remove', 'u_chan_secrets'])
-  const g = await fixture({ u_chan_secrets: entry(f.options.nodePath, [f.options.entryPath]), playwright: entry('npx', ['@playwright/mcp@latest', '--cdp-endpoint', f.options.endpoint]) })
+  const g = await fixture({ u_chan_secrets: entry(f.options.nodePath, [f.options.entryPath]), playwright: entry(f.options.nodePath, ['C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'codex', '--cdp-endpoint', f.options.endpoint]) })
   expect(await configureCodex({ ...g.options, apply: true }, g.deps)).toMatchObject({ state: 'ready', changed: false })
   expect(g.calls.every(c => c[1] === 'get')).toBe(true)
 })
@@ -105,7 +105,7 @@ it('refuses a redirected backup directory without mutating configuration', async
 it('preserves compatible enabled custom environment and timeout settings without losing readiness', async () => {
   const f = await fixture()
   const matching = entry(f.options.nodePath, [f.options.entryPath])
-  const playwright = entry('npx', ['@playwright/mcp@latest','--cdp-endpoint',f.options.endpoint])
+  const playwright = entry(f.options.nodePath, ['C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'codex', '--cdp-endpoint', f.options.endpoint])
   const g = await fixture({ u_chan_secrets: { ...matching, tool_timeout_sec: 90, transport: { ...matching.transport, env: { KEY: 'SECRET_SENTINEL' } } }, playwright })
   const r = await configureCodex({ ...g.options, apply: true, replaceExisting: true }, g.deps)
   expect(r).toMatchObject({ state: 'ready', changed: false })
@@ -125,7 +125,7 @@ it('preserves but does not mark ready custom environment that changes browser or
 })
 it('replaces a legacy V1 U_CHAN_BW environment only with explicit replacement, without exposing its value', async () => {
   const f = await fixture()
-  const playwright = entry('npx', ['@playwright/mcp@latest','--cdp-endpoint',f.options.endpoint])
+  const playwright = entry(f.options.nodePath, ['C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'codex', '--cdp-endpoint', f.options.endpoint])
   const current = entry(f.options.nodePath, [f.options.entryPath])
   const g = await fixture({ playwright, u_chan_secrets: { ...current, transport: { ...current.transport, env: { U_CHAN_BW: 'C:\\SECRET_SENTINEL\\bw.exe' } } } })
   expect(await configureCodex({ ...g.options, apply: true }, g.deps)).toMatchObject({ state: 'needs_update', changed: false })
@@ -133,4 +133,14 @@ it('replaces a legacy V1 U_CHAN_BW environment only with explicit replacement, w
   expect(r).toMatchObject({ state: 'ready', changed: true })
   expect(g.calls.filter(c => c[1] !== 'get')).toEqual([['mcp', 'remove', 'u_chan_secrets'], ['mcp', 'add', 'u_chan_secrets', '--', g.options.nodePath, g.options.entryPath]])
   expect(JSON.stringify(r)).not.toContain('SECRET_SENTINEL')
+})
+
+it('migrates a matching direct CDP registration only with explicit replacement', async () => {
+  const f = await fixture(), { nodePath, entryPath, endpoint } = f.options
+  const legacy = entry('npx', ['@playwright/mcp@latest', '--cdp-endpoint', endpoint])
+  const g = await fixture({ u_chan_secrets: entry(nodePath, [entryPath]), playwright: legacy })
+  expect(await configureCodex({ ...g.options, apply: true }, g.deps)).toMatchObject({ state: 'needs_update', changed: false })
+  expect(await configureCodex({ ...g.options, apply: true, replaceExisting: true }, g.deps)).toMatchObject({ state: 'ready', changed: true })
+  expect(g.calls.filter(c => c[1] !== 'get')).toEqual([['mcp', 'remove', 'playwright'],
+    ['mcp', 'add', 'playwright', '--', nodePath, 'C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'codex', '--cdp-endpoint', endpoint]])
 })

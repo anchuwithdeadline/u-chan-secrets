@@ -4,6 +4,7 @@ import type { BrowserKind } from '../client/browser-choice.js'
 
 export interface AllowEntry {
   grantId?: string
+  unused?: boolean
   success?: SuccessCondition
   expiresAt?: string
   remainingUses?: number
@@ -29,7 +30,7 @@ export interface Approver {
   /** A selection, not an authorization. Absent where the platform has no picker. */
   pick?(title: string, lines: string[], choices: string[]): Promise<number | null>
 }
-export type AuditEvent = { action: 'login' | 'request_allow' | 'revoke' | 'unlock' | 'lock' | 'mode' | 'import' | 'update' | 'discord_allow' | 'discord_read' | 'discord_write' | 'discord_revoke' | 'github_allow' | 'github_read' | 'github_write' | 'github_revoke'; domain: string; result: string }
+export type AuditEvent = { action: 'session_clear' | 'login' | 'request_allow' | 'revoke' | 'unlock' | 'lock' | 'mode' | 'import' | 'update' | 'discord_allow' | 'discord_read' | 'discord_write' | 'discord_revoke' | 'github_allow' | 'github_read' | 'github_write' | 'github_revoke'; domain: string; result: string }
 export interface AgentUnlockApi { requestUnlock(): Promise<ToolResult> }
 export interface AuditRecord {
   ts: string
@@ -55,13 +56,14 @@ export class UserFacingError extends Error {
   constructor(message: string, public readonly code?: ResultCode) { super(message) }
 }
 export interface CoreApi {
-  login(domain: string, browser?: BrowserKind): Promise<ToolResult>
+  login(domain: string, browser?: BrowserKind, fresh?: boolean): Promise<ToolResult>
   requestAllow(domain: string, loginUrl: string, item: string, selectors?: Selectors, options?: AllowOptions): Promise<ToolResult>
   revoke(domain: string): Promise<ToolResult>
   listAllowed(): Promise<ToolResult>
   status(): Promise<ToolResult>
 }
 export interface ControlApi {
+  sessions?(browser: BrowserKind, clearHost?: string): Promise<ToolResult>
   manage(): Promise<ToolResult>
   diagnose(): Promise<ToolResult>
   capabilities(): Promise<ToolResult>
@@ -87,6 +89,7 @@ export interface ProtectedPrompt {
 }
 export interface MasterPasswordChecker { verify(password: string): Promise<boolean> }
 export interface SessionTarget {
+  existing?(entry: AllowEntry, browser: BrowserKind, signal: AbortSignal): Promise<boolean>
   bindBrowser?(browser: BrowserKind, signal?: AbortSignal): Promise<boolean>
   userAgent(signal?: AbortSignal): Promise<string>
   inject(state: SessionState, signal?: AbortSignal): Promise<void>
@@ -94,6 +97,7 @@ export interface SessionTarget {
   cancel?(): Promise<void>
 }
 export interface LoginRunner {
+  existing?(entry: AllowEntry, browser: BrowserKind, signal: AbortSignal): Promise<boolean>
   cancel?(): Promise<void>
   preflight?(signal?: AbortSignal, browser?: BrowserKind): Promise<void>
   run(entry: AllowEntry, getCreds: () => Promise<Credentials>, options?: { signal?: AbortSignal; beforeTransfer?: () => Promise<void>; browser?: BrowserKind }): Promise<FillOutcome>

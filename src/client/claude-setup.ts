@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { safeCdpOrigin } from '../core/doctor.js'
 import { defaultEndpoint } from '../ipc/endpoint.js'
 import { browserKind, type BrowserKind } from './browser-choice.js'
-import { backupFile, hasLegacyEnv, isElevated, LEGACY_ENV, type CodexSetupResult, type CodexSetupState } from './codex-setup.js'
+import { playwrightRegistration, simplePlaywright, backupFile, hasLegacyEnv, isElevated, LEGACY_ENV, type CodexSetupResult, type CodexSetupState } from './codex-setup.js'
 
 export interface ClaudeSetupOptions {
   apply: boolean; replaceExisting: boolean; endpoint: string; nodePath: string; entryPath: string
@@ -27,8 +27,7 @@ function simple(entry: any, name: string): boolean {
     name !== 'u-chan-secrets' || (LEGACY_ENV.includes(key) ? false : key === 'U_CHAN_BROWSER' ? value !== 'chrome' && value !== 'edge' : key === 'U_CHAN_CDP' ? !safeCdpOrigin(value) : true)))) return false
   const command = basename(entry.command.replaceAll('\\', '/')).toLowerCase()
   if (name === 'u-chan-secrets') return ['node', 'node.exe'].includes(command) && entry.args.length === 1 && /(?:^|[\\/])index\.js$/.test(entry.args[0])
-  return ['npx', 'npx.cmd', 'npx.exe'].includes(command) && /^@playwright\/mcp(?:@[^\s]+)?$/.test(entry.args[0] ?? '')
-    && (entry.args.length === 1 || (entry.args.length === 3 && entry.args[1] === '--cdp-endpoint' && !!safeCdpOrigin(entry.args[2])))
+  return simplePlaywright(command, entry.args, 'claude')
 }
 
 /** Inspect Claude Code's user-scope JSON read-only; every change goes through the official `claude mcp` CLI. */
@@ -56,7 +55,7 @@ export async function configureClaude(o: ClaudeSetupOptions, injected?: ClaudeSe
     const env: Record<string, string> = o.browser ? { U_CHAN_BROWSER: o.browser, U_CHAN_CDP: origin } : {}
     const desired: { name: string; server: Server }[] = [
       { name: 'u-chan-secrets', server: { type: 'stdio', command: o.nodePath, args: [o.entryPath], env } },
-      { name: 'playwright', server: { type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest', '--cdp-endpoint', origin], env: {} } },
+      { name: 'playwright', server: { type: 'stdio', ...playwrightRegistration(o, 'claude'), env: {} } },
     ]
     const ipc = o.ipcEndpoint ?? defaultEndpoint(process.env, process.platform)
     const pending: { name: string; server: Server; replace: boolean }[] = []

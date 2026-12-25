@@ -34,3 +34,20 @@ describe('checkPlaywrightCdp', () => {
     expect(checkPlaywrightCdp([{ pid: 102, ppid: 999, name: 'node.exe', cmd: 'node' }], 102)).toBe('not_found')
   })
 })
+
+it('blocks a live competing agent but allows our own connection and idle registrations', () => {
+  const endpoint = 'http://127.0.0.1:9222'
+  const procs = [...tree(PW_CDP).map(p => p.pid === 110 || p.pid === 111 ? { ...p, cmd: p.cmd + ' --cdp-endpoint ' + endpoint } : p), { pid: 200, ppid: 1, name: 'codex.exe', cmd: '' },
+    { pid: 201, ppid: 200, name: 'node.exe', cmd: PW_CDP }]
+  expect(checkPlaywrightCdp(procs, 102, endpoint, [112])).toBe('ok')
+  expect(checkPlaywrightCdp(procs, 102, endpoint, [112, 201])).toBe('busy')
+})
+
+it('recognizes the managed launcher and distinguishes another agent using that launcher', () => {
+  const endpoint = 'http://127.0.0.1:9222'
+  const cmd = 'node "C:\\U Chan\\dist\\u-chan-playwright.js" --agent claude --cdp-endpoint ' + endpoint
+  const procs = [...tree(cmd).filter(p => p.pid < 110), { pid: 112, ppid: 100, name: 'node.exe', cmd },
+    { pid: 203, ppid: 1, name: 'node.exe', cmd }]
+  expect(checkPlaywrightCdp(procs, 102, endpoint, [112])).toBe('ok')
+  expect(checkPlaywrightCdp(procs, 102, endpoint, [203])).toBe('busy')
+})

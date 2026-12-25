@@ -74,3 +74,12 @@ it('shows Discord targets separately and routes revocation without treating alia
   expect(revoked).toBe('vdn')
   expect(await discordStore.list()).toEqual([])
 })
+
+it('counts website grants across pages without guessing historical use', async () => {
+  const { manager, store, snapshots } = await setup([{ action: 'close' }])
+  const entry = (await store.get('a.com'))!
+  await store.upsert({ ...entry, domain: 'b.com', expiresAt: new Date(0).toISOString() })
+  await store.upsert({ ...entry, domain: 'c.com', remainingUses: 1 })
+  await manager.open()
+  expect(JSON.stringify(snapshots)).toContain('1 expired, 0 exhausted, 1 permanent, 1 unused')
+})

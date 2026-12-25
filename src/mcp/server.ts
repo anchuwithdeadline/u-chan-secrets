@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { CoreApi, ToolResult } from '../core/types.js'
-import type { PlaywrightCheck } from '../core/doctor.js'
+import { doctorExitCode, type DiagnosticReport, type PlaywrightCheck } from '../core/doctor.js'
 import { aliasSchema, batchSchema, connectionRequestSchema, snowflake, type DiscordApi } from '../discord/policy.js'
 import { testDiscordConnection } from '../client/discord.js'
 import { githubProposalSchema, githubReadSchema, githubCreateSchema, type GithubApi } from '../github/policy.js'
@@ -23,11 +23,13 @@ const INSTRUCTIONS = [
   'Use it whenever a site needs sign-in (admin pages, dashboards, a Playwright page showing a login form).',
   'Never ask the user for a password, and never type one into a form yourself.',
   'Flow: list_allowed -> login(domain) -> continue with the Playwright MCP tools in the same selected dedicated Chrome or Edge browser.',
+  'Check status before using shared Playwright. If another agent holds the browser, wait for release. When finished, use browser_close to release your managed Playwright connection. Use doctor to diagnose problems.',
   'If the domain is not allowlisted, call request_allow; leave item out unless the user named one, and the user picks the item and approves in a U-Chan window.',
   'If login fails, call status. For a locked vault during a user-requested task, call request_unlock once when available: the user enters their password only in the protected local window. Stop after cancellation, failure, or cooldown; never repeatedly request unlock. Older services require the user to run u-chan unlock. Follow the "Next:" line of a failed result.',
 ].join('\n')
 
 const PLAYWRIGHT_MSG: Record<PlaywrightCheck, string> = {
+  busy: 'another agent is connected to this browser. Wait for it to disconnect or use a separate profile and port.',
   ok: 'shared browser process configuration observed; active AI session ownership unverified',
   missing: 'missing or mismatched --cdp-endpoint (restart the AI session)',
   not_found: 'not found',
@@ -35,16 +37,20 @@ const PLAYWRIGHT_MSG: Record<PlaywrightCheck, string> = {
 }
 
 /** Adds the local Playwright MCP check to `status`; exposes only the AI-facing CoreApi. */
-export function withPlaywrightStatus(core: CoreApi, check: () => Promise<PlaywrightCheck>): CoreApi {
+export function withPlaywrightStatus(core: CoreApi, check: () => Promise<PlaywrightCheck>, reservations?: () => Promise<string>): CoreApi {
   return {
-    login: (domain) => core.login(domain),
+    login: async (domain, browser, fresh) => {
+      const state = await check()
+      if (state === 'busy' || state === 'missing') return { ok: false, message: PLAYWRIGHT_MSG[state] }
+      return fresh ? core.login(domain, browser, true) : core.login(domain)
+    },
     requestAllow: (domain, loginUrl, item, selectors, options) =>
       options ? core.requestAllow(domain, loginUrl, item, selectors, options) : selectors ? core.requestAllow(domain, loginUrl, item, selectors) : core.requestAllow(domain, loginUrl, item),
     revoke: (domain) => core.revoke(domain),
     listAllowed: () => core.listAllowed(),
     status: async () => {
-      const [r, pw] = await Promise.all([core.status(), check()])
-      return { ok: r.ok && pw !== 'missing', message: `${r.message}; playwright: ${PLAYWRIGHT_MSG[pw]}` }
+      const [r, pw, owners] = await Promise.all([core.status(), check(), reservations?.()])
+      return { ok: r.ok && pw !== 'missing' && pw !== 'busy', message: `${r.message}; playwright: ${PLAYWRIGHT_MSG[pw]}` + (owners ? '; reservations: ' + owners : '') }
     },
   }
 }
@@ -64,8 +70,17 @@ const SUCCESS = z.union([
   z.object({ selector: z.string().trim().min(1).max(1000) }).strict(),
 ])
 
-export function createMcpServer(core: CoreApi, version = '0.1.0', discord?: DiscordApi, extensions?: Partial<GithubApi & AgentUnlockApi>): McpServer {
+export function createMcpServer(core: CoreApi, version = '0.1.0', discord?: DiscordApi, extensions?: Partial<GithubApi & AgentUnlockApi>, doctor?: () => Promise<DiagnosticReport>): McpServer {
   const server = new McpServer({ name: 'u-chan-secrets', version }, { instructions: INSTRUCTIONS })
+
+  if (doctor) server.registerTool('doctor', {
+    description: 'Run read-only installation, vault, permission and browser checks. No prompts or repairs.',
+    inputSchema: z.strictObject({}),
+  }, () => run(async () => {
+    const report = await doctor()
+    return { ok: doctorExitCode(report) === 0, message: report.checks.map(c =>
+      [c.state.toUpperCase(), c.id, c.message, c.nextAction].filter(Boolean).join(' ')).join('\n') }
+  }))
 
   server.registerTool(
     'login',
@@ -73,10 +88,10 @@ export function createMcpServer(core: CoreApi, version = '0.1.0', discord?: Disc
       description:
         'Use this whenever a website needs sign-in: an admin page, a dashboard, or a Playwright page that shows a login form. ' +
         'Signs into an allowlisted domain with Bitwarden credentials inside the U-Chan service and hands only the session to the selected dedicated browser; the credentials are never revealed. ' +
-        'After the result is ok, continue browsing with the Playwright MCP tools in the same browser.',
-      inputSchema: { domain: z.string() },
+        'An open tab can already match approved evidence. Verify the active account before acting. Use fresh only when a new sign-in is required.',
+      inputSchema: { domain: z.string(), fresh: z.boolean().optional() },
     },
-    ({ domain }) => run(() => core.login(domain)),
+    ({ domain, fresh }) => run(() => fresh ? core.login(domain, undefined, true) : core.login(domain)),
   )
 
   server.registerTool(
@@ -110,7 +125,7 @@ export function createMcpServer(core: CoreApi, version = '0.1.0', discord?: Disc
 
   server.registerTool(
     'status',
-    { description: 'Report Bitwarden vault lock state, approval mode and whether Playwright MCP shares the selected browser. Call it first when login fails.' },
+    { description: 'Report Bitwarden vault lock state, approval mode, managed browser reservations and whether Playwright MCP shares the selected browser. Call it first when login fails.' },
     () => run(() => core.status()),
   )
 

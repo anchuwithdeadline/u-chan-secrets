@@ -6,6 +6,7 @@ import { MAX_FRAME } from '../src/ipc/protocol.js'
 import type { ToolResult } from '../src/core/types.js'
 
 const fakeClient = (ok = true) => ({
+  sessions: vi.fn(async () => ({ ok, message: 'checked' })),
   manage: vi.fn(async () => ({ ok, message: 'closed' })),
   diagnose: vi.fn(async () => ({ ok, message: '{}' })),
   capabilities: vi.fn(async () => ({ ok, message: '{}' })),
@@ -126,7 +127,7 @@ describe('cli', () => {
   })
   it('dispatches uninstall command', async () => {
     const uninstall = vi.fn(async () => ({ ok: true, message: 'uninstalled' }))
-    const r = await run(['uninstall'], { uninstall })
+    const r = await run(['uninstall', '--confirm-delete-data'], { uninstall })
     expect(r.code).toBe(0)
     expect(r.out).toEqual(['uninstalled'])
     expect(uninstall).toHaveBeenCalled()
@@ -302,4 +303,28 @@ describe('cli setup restart line', () => {
   it('prints when required', async () => { expect((await go(true)).at(-1)).toBe(RESTART_LINE) })
   it('absent when not required', async () => { expect(await go(false)).not.toContain(RESTART_LINE) })
   it('absent with --json', async () => { expect((await go(true, ['--json'])).join(NL)).not.toContain(RESTART_LINE) })
+})
+
+it('refuses destructive removal without exact confirmation', async () => {
+  const uninstall = vi.fn()
+  for (const args of [[], ['--yes'], ['--confirm-delete-data', 'extra']]) {
+    expect((await run(['uninstall', ...args], { uninstall })).code).toBe(1)
+  }
+  expect(uninstall).not.toHaveBeenCalled()
+})
+
+it('routes explicit session cleanup and rejects incomplete commands', async () => {
+  const c = fakeClient()
+  const check = await import('../src/core/doctor.js')
+  const probe = vi.spyOn(check, 'checkPlaywrightNow').mockResolvedValue('busy')
+  try {
+    expect((await run(['sessions', 'clear'], c)).code).toBe(1)
+    expect((await run(['sessions', 'clear', 'a.test'], c)).code).toBe(1)
+    expect(c.sessions).not.toHaveBeenCalled()
+    probe.mockResolvedValue('not_found')
+    expect((await run(['sessions', 'clear', 'a.test'], c)).code).toBe(0)
+    expect(c.sessions).toHaveBeenCalledWith('chrome', 'a.test')
+    expect((await run(['sessions'], c)).code).toBe(0)
+    expect(c.sessions).toHaveBeenCalledWith('chrome', undefined)
+  } finally { probe.mockRestore() }
 })

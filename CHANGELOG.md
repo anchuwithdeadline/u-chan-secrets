@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.3.0
+
+- Managed Windows Playwright clients reserve the browser port on connection and release it on disconnect or crash. `u-chan status` and MCP `status` report owners. Migrate existing simple registrations with `u-chan setup --apply --replace-existing` and restart affected AI sessions. Antigravity requires manual registration.
+
+- Windows detects competing agents on the configured browser port. MCP login and session commands stop when the browser is held. MCP `doctor` shares read-only CLI checks.
+- Login can reuse approved evidence in an open tab without vault access. `fresh: true` forces a private login. Windows `u-chan sessions` inspects grants and `sessions clear <host>` requests protected local cleanup.
+- `manage` summarizes expired, exhausted, permanent and unused website grants. `start` runs one full diagnostic scan and returns 2 for unknown required checks.
+- **Breaking change** — destructive uninstall now requires `--confirm-delete-data`. The legacy debug installer is disabled.
+
 ## 5.2.2
 
 **Upgrade:** `u-chan update` from 5.2.1 (no reinstall: native helpers and dependencies unchanged).

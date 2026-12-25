@@ -41,7 +41,7 @@ describe('cli darwin lifecycle', () => {
 
     const out: string[] = []
     const err: string[] = []
-    const code = await main(['uninstall'], {
+    const code = await main(['uninstall', '--confirm-delete-data'], {
       connect: vi.fn(),
       env: {},
       platform: 'darwin',

@@ -84,7 +84,7 @@ export class CoreService implements CoreApi {
     return result
   }
 
-  login(domain: string, browser: BrowserKind = 'chrome'): Promise<ToolResult> {
+  login(domain: string, browser: BrowserKind = 'chrome', fresh = false): Promise<ToolResult> {
     const secrets: string[] = []
     return this.guarded('login', domain, secrets, async () => {
       if (browser !== 'chrome' && browser !== 'edge') throw new UserFacingError('invalid browser selection', 'invalid_policy')
@@ -96,6 +96,10 @@ export class CoreService implements CoreApi {
         try { return await abortable(work, signal, async () => { await this.deps.login.cancel?.() }) }
         catch (e) { if (signal.aborted) throw new UserFacingError('login timed out; retry if needed', 'login_timeout'); throw e }
       }
+      if (!fresh && entry.success && this.deps.login.existing && await within(this.deps.login.existing(entry, browser, signal))) {
+        this.grants.check(entry)
+        return { result: { ok: true, message: 'Open tab matches approved sign-in evidence. Verify the active account before acting. No credentials requested.' }, audit: 'already' }
+      }
       const status = await within(this.deps.vault.status(signal))
       requireUnlocked(status)
       if (this.deps.login.preflight) await within(this.deps.login.preflight(signal, browser))
@@ -105,6 +109,14 @@ export class CoreService implements CoreApi {
       const getCreds = async () => {
         credsRequested = true
         this.grants.check(entry, true)
+        if (reserved.unused === true && reserved.remainingUses === undefined) {
+          const current = await this.deps.allowlist.get(reserved.domain)
+          if (!current || current.grantId !== reserved.grantId) throw new UserFacingError('approval changed', 'grant_missing')
+          await this.deps.allowlist.upsert({ ...current, unused: false })
+          reserved.unused = false
+          signal.throwIfAborted()
+          this.grants.check(entry, true)
+        }
         const c = await within(this.deps.vault.getLogin(entry.item, signal))
         secrets.push(c.username, c.password, ...(c.totp ? [c.totp] : []))
         return c
@@ -155,6 +167,7 @@ export class CoreService implements CoreApi {
       delete entry.expiresAt
       delete entry.remainingUses
       entry.grantId = randomUUID()
+      entry.unused = true
       if (grant.kind === 'once') entry.remainingUses = 1
       if (grant.kind === 'timed') entry.expiresAt = new Date(this.grants.now() + grant.minutes * 60000).toISOString()
       const sel = cleanSelectors(selectors)
@@ -198,7 +211,7 @@ export class CoreService implements CoreApi {
       const message = all.map((e) => {
         let policy = e.expiresAt ? 'expires ' + e.expiresAt : e.remainingUses !== undefined ? e.remainingUses + ' attempts remaining' : 'permanent'
         try { this.grants.check(e) } catch (err) { policy = err instanceof UserFacingError && err.code === 'grant_exhausted' ? 'exhausted' : 'expired' }
-        return `${e.domain} — ${e.item} — ${e.hosts.join(', ')} — ${policy}`
+        return `${e.domain} — ${e.item} — ${e.hosts.join(', ')} — ${policy}${this.grants.unused(e) ? ' (unused)' : ''}`
       }).join('\n')
       return { result: { ok: true, message }, audit: '' }
     })

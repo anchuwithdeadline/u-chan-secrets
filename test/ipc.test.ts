@@ -134,3 +134,14 @@ describe('ipc request_allow item', () => {
     expect(api.requestAllow).toHaveBeenCalledWith('a.com', 'https://a.com/l', '', undefined)
   })
 })
+
+it('negotiates sessions and forwards fresh sign-in only when requested', async () => {
+  const sessions = vi.fn(async () => ({ ok: true, message: 'confirmed' }))
+  const api = { ...fakeApi(), sessions, capabilities: async () => ({ ok: true, message: JSON.stringify({ protocol: 3, features: ['sessions','verified_session_transfer'] }) }) }
+  const c = new IpcClient(await start(api))
+  expect((await c.sessions('edge', 'a.com')).ok).toBe(true)
+  expect(sessions).toHaveBeenCalledWith('edge', 'a.com')
+  await c.login('a.com', 'edge', true)
+  expect(api.login).toHaveBeenCalledWith('a.com', 'edge', true)
+  expect(await new IpcClient(await start(fakeApi())).sessions('edge')).toMatchObject({ code: 'unsupported_service' })
+})

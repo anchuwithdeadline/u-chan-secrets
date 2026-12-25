@@ -42,7 +42,17 @@ const handlers: Record<Method, (api: Api, p: Params) => Promise<ToolResult> | ty
   capabilities: api => api.capabilities ? api.capabilities() : Promise.resolve({ ok: false, message: 'unknown method' }),
   diagnose: api => api.diagnose(),
   manage: api => api.manage(),
-  login: (api, p) => (!str(p.domain) || (p.browser !== undefined && p.browser !== 'chrome' && p.browser !== 'edge') ? BAD : p.browser ? api.login(p.domain, p.browser) : api.login(p.domain)),
+  sessions: (api, p) => {
+    if (!api.sessions || (p.browser !== 'chrome' && p.browser !== 'edge') ||
+        (p.clearHost !== undefined && !str(p.clearHost)) || Object.keys(p).some(k => k !== 'browser' && k !== 'clearHost')) return BAD
+    return api.sessions(p.browser, p.clearHost)
+  },
+  login: (api, p) => {
+    if (!str(p.domain) || (p.browser !== undefined && p.browser !== 'chrome' && p.browser !== 'edge') ||
+        (p.fresh !== undefined && typeof p.fresh !== 'boolean')) return BAD
+    if (p.fresh) return api.login(p.domain, p.browser, true)
+    return p.browser ? api.login(p.domain, p.browser) : api.login(p.domain)
+  },
   request_allow: (api, p) => {
     const sel = selectorsOf(p.selectors)
     if (sel === BAD || !str(p.domain) || !str(p.loginUrl) || !str(p.item)) return BAD

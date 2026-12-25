@@ -182,3 +182,23 @@ it('bounds preflight with the same deadline and releases the grant queue', async
   expect(result).toMatchObject({ code: 'login_timeout' })
   expect((await svc.revoke('a.com')).ok).toBe(true)
 })
+
+it('checks approved evidence before unlocking, preserves a once grant and supports fresh login', async () => {
+  const existing = vi.fn(async () => true), status = vi.fn(async () => 'locked')
+  const svc = service({ login: { existing }, vault: { status } })
+  await store.upsert({ ...entry, success: { selector: '.account' }, remainingUses: 1 })
+  expect(await svc.login('a.com', 'edge')).toMatchObject({ ok: true })
+  expect(status).not.toHaveBeenCalled()
+  expect((await store.get('a.com'))?.remainingUses).toBe(1)
+  expect(await svc.login('a.com', 'edge', true)).toMatchObject({ code: 'vault_locked' })
+  await store.upsert({ ...entry, success: { selector: '.account' }, remainingUses: 0 })
+  expect(await svc.login('a.com')).toMatchObject({ code: 'grant_exhausted' })
+  expect(existing).toHaveBeenCalledTimes(1)
+})
+it('tracks previously unused permanent grants on first credential request', async () => {
+  const svc = service({ login: { run: async (_: unknown, creds: () => Promise<unknown>) => { await creds(); return { status: 'logged_in' } } } })
+  await svc.requestAllow('a.com', entry.loginUrl, 'A')
+  expect((await svc.listAllowed()).message).toContain('permanent (unused)')
+  expect((await svc.login('a.com')).ok).toBe(true)
+  expect((await svc.listAllowed()).message).not.toContain('unused')
+})

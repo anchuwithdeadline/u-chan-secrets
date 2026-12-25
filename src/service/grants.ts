@@ -64,6 +64,9 @@ export class GrantCoordinator {
     }
     this.rollbackPending = false
   }
+  unused(entry: AllowEntry): boolean {
+    return entry.remainingUses === undefined ? entry.unused === true : entry.remainingUses > 0
+  }
   async reserve(domain: string): Promise<AllowEntry> {
     const entry = await this.store.get(domain)
     if (!entry) throw new UserFacingError('domain is not allowlisted — use request_allow', 'grant_missing')

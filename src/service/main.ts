@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { AllowlistStore } from '../core/allowlist.js'
 import { FileAuditLog } from '../core/audit.js'
+import { manageSessions } from './sessions.js'
 import { CdpBrowserProvider, CdpSessionTarget } from '../core/browser.js'
 import { loadConfig, serviceConfig } from '../core/config.js'
 import { CoreService } from '../core/service.js'
@@ -94,9 +95,10 @@ export async function runService(
       const owner = (await settings.get() as unknown as { authorizedSid?: unknown }).authorizedSid
       return typeof owner === 'string' && await inspectServiceDesktopBrowser(endpoint, owner, env, browser) === 'pass'
     } : undefined
+    const provider = new CdpBrowserProvider(endpoint, { validate: validateTarget })
     const login = new IsolatedLogin({
       launch: async () => chromium.launch({ headless: true, executablePath: await privateBrowserPath(cfg.home), timeout: 15000, args: ['--disable-http2', '--disable-quic'] }),
-      target: new CdpSessionTarget(new CdpBrowserProvider(endpoint, { validate: validateTarget })),
+      target: new CdpSessionTarget(provider),
     })
     const core = new CoreService({ vault, allowlist, grants, approver, audit, login, mode: () => approver.effectiveMode() })
 
@@ -132,7 +134,10 @@ export async function runService(
       capabilities: () => control.capabilities(),
       diagnose: () => control.diagnose(),
       manage: () => control.manage(),
-      login: (domain, browser) => core.login(domain, browser),
+      sessions: (browser, host) => platform === 'win32'
+        ? grants.run(() => manageSessions(provider, allowlist, approver, audit, browser, host))
+        : Promise.resolve({ ok: false, message: 'Session management requires Windows.' }),
+      login: (domain, browser, fresh) => core.login(domain, browser, fresh),
       requestAllow: (domain, loginUrl, item, selectors, options) => core.requestAllow(domain, loginUrl, item, selectors, options),
       revoke: (domain) => core.revoke(domain),
       listAllowed: () => core.listAllowed(),

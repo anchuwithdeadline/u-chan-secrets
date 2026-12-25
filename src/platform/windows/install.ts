@@ -234,7 +234,8 @@ export async function uninstallWindowsService(opts: WindowsUninstallOptions = {}
   await sm.stop('u-chan-secrets')
   await sm.delete('u-chan-secrets')
 
-  await fs.rm(programData, { recursive: true, force: true }).catch(() => {})
+  try { await fs.rm(programData, { recursive: true, force: true }) }
+  catch { return { ok: false, message: 'Service removed but data cleanup failed. Inspect the protected data directory.' } }
 
   return {
     ok: true,

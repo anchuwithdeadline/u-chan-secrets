@@ -1,6 +1,6 @@
 export const MAX_FRAME = 65536
 export type Method =
-  | 'capabilities' | 'diagnose' | 'manage'
+  | 'capabilities' | 'diagnose' | 'manage' | 'sessions'
   | 'login' | 'request_allow' | 'revoke' | 'list_allowed' | 'status'
   | 'unlock' | 'lock' | 'set_mode' | 'import_v1' | 'audit' | 'update'
   | 'discord_request_allow' | 'discord_list_allowed' | 'discord_inspect' | 'discord_apply' | 'discord_revoke'

@@ -166,3 +166,23 @@ describe('request_allow without item', () => {
     expect(c.getInstructions()).toContain('leave item out unless the user named one')
   })
 })
+
+it('blocks login on browser contention and exposes read-only doctor through MCP', async () => {
+  let calls = 0
+  const noop = async () => ({ ok: true, message: '' })
+  const core = withPlaywrightStatus({
+    login: async () => { calls++; return noop() }, requestAllow: noop, revoke: noop, listAllowed: noop, status: noop,
+  }, async () => 'busy')
+  expect((await core.login('a.com')).ok).toBe(false)
+  expect(calls).toBe(0)
+  const [ct, st] = InMemoryTransport.createLinkedPair()
+  await createMcpServer(core, '1.0.0', undefined, undefined, async () => ({
+    version: 1, checks: [{ id: 'browser_busy', state: 'fail', required: true, message: 'Busy.', nextAction: 'Wait.' }],
+  })).connect(st)
+  const client = new Client({ name: 't', version: '0' })
+  await client.connect(ct)
+  const result = await client.callTool({ name: 'doctor', arguments: {} })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('FAIL browser_busy Busy. Wait.')
+  await client.close()
+})

@@ -1,7 +1,8 @@
 import { createServer } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from 'playwright'
-import { CdpBrowserProvider, CdpSessionTarget } from '../src/core/browser.js'
+import { CdpBrowserProvider, CdpSessionTarget, matchesOpenTab } from '../src/core/browser.js'
+import { clearHostState, describeSessions, manageSessions } from '../src/service/sessions.js'
 import { IsolatedLogin } from '../src/service/isolated-login.js'
 import { UserFacingError } from '../src/core/types.js'
 import { startFixture, type Fixture } from './fixtures/server.js'
@@ -149,4 +150,44 @@ describe('CdpBrowserProvider', () => {
       expect(context.pages().filter(page => page !== existing).every(page => page.url() !== `http://127.0.0.1:${fx.port}/protected-dash`)).toBe(true)
     } finally { await privateBrowser.close(); await existing.close(); await provider.disconnect(); await independent.close() }
   })
+})
+
+it('checks open-tab evidence and clears only approved local state in a disposable browser', async () => {
+  const connection = await chromium.connectOverCDP('http://127.0.0.1:' + port)
+  const context = connection.contexts()[0], page = await context.newPage(), sibling = await context.newPage()
+  const entry = { domain: 'a.test', loginUrl: 'https://a.test/login', hosts: ['a.test'], item: 'private', success: { selector: '#account' } }
+  const signal = AbortSignal.timeout(10000)
+  try {
+    for (const [tab, host] of [[sibling, 'b.test'], [page, 'a.test']] as const) {
+      await tab.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<b id="account">User</b>' }))
+      await tab.goto('https://' + host + '/home')
+      await tab.evaluate(() => localStorage.setItem('key', 'private'))
+      await context.addCookies([{ name: 'sid', value: 'private', url: 'https://' + host }])
+      expect(await matchesOpenTab(context, entry, signal)).toBe(host === 'a.test')
+    }
+    await context.addCookies([{ name: 'shared', value: 'private', domain: '.a.test', path: '/' }])
+    const text = await describeSessions(context, [entry], signal)
+    expect(text).toContain('grant evidence matched')
+    expect(text).not.toContain('private')
+    expect(text).not.toContain('b.test')
+    expect(await matchesOpenTab(context, { ...entry, success: { url: 'https://a.test/other' } }, signal)).toBe(false)
+    const owned = await context.newPage()
+    try { await clearHostState(owned, 'a.test') } finally { await owned.close() }
+    expect(await page.evaluate(() => localStorage.length)).toBe(0)
+    expect(await sibling.evaluate(() => localStorage.length)).toBe(1)
+    expect((await context.cookies('https://a.test')).map(c => c.name)).toEqual(['shared'])
+    expect((await context.cookies('https://b.test')).map(c => c.name)).toEqual(['sid'])
+  } finally { await page.close(); await sibling.close(); await connection.close() }
+})
+
+it('refuses invalid hosts and cancelled session cleanup before attaching', async () => {
+  const provider = { withPage: vi.fn(), withContext: vi.fn(), disconnect: async () => {} } as any
+  const ask = vi.fn(async () => false), record = vi.fn(async () => {})
+  for (const host of ['', '.a.com', 'a.com/path', 'a.com']) {
+    expect((await manageSessions(provider, {} as any, { ask }, { record } as any, 'edge', host)).ok).toBe(false)
+  }
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(record).toHaveBeenCalledWith({ action: 'session_clear', domain: 'a.com', result: 'denied' })
+  expect(provider.withContext).not.toHaveBeenCalled()
+  expect(provider.withPage).not.toHaveBeenCalled()
 })

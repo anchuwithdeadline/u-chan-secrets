@@ -37,13 +37,17 @@ export class ManagementService {
           const website = entries.filter(e => e.domain === normalizeDomain(e.domain)).map(e => {
             let label = e.expiresAt ? 'until ' + e.expiresAt : e.remainingUses !== undefined ? e.remainingUses + ' attempts remaining' : 'permanent'
             try { this.d.grants.check(e) } catch { label = e.remainingUses === 0 ? 'exhausted' : 'expired' }
-            return { target: e.domain, line: clean(e.domain) + ' — ' + label }
+            const unused = this.d.grants.unused(e)
+            return { target: e.domain, label, unused, line: clean(e.domain) + ' — ' + label + (unused ? ' (unused)' : '') }
           })
           const discord = (await this.d.discordStore?.list() ?? []).map(e => ({ target: 'discord:' + e.alias, line: `Discord: ${e.alias} — server ${e.guildId} — metadata reads; protected approval for every write` }))
           const all = [...website, ...discord]
           page = Math.min(page, Math.max(0, Math.ceil(all.length / 20) - 1))
           const grants = all.slice(page * 20, page * 20 + 20)
           const lines = ['Vault: ' + status, lastAction, 'Grant page ' + (page + 1) + ': ' + grants.length + ' of ' + all.length + ' shown. Use Previous/Next for more.']
+          const count = (label: string) => website.filter(e => e.label === label).length
+          lines.push('Website grants: ' + count('expired') + ' expired, ' + count('exhausted') + ' exhausted, ' +
+            count('permanent') + ' permanent, ' + website.filter(e => e.unused).length + ' unused.')
           lines.push('Service version: ' + (safeVersion(checks?.serviceVersion) ?? 'unknown'),
             'Service browser: ' + (['pass', 'fail'].includes(checks?.browser ?? '') ? checks?.browser : 'unknown'))
           lines.push('Observed desktop browser: ' + (checks?.browserKind === 'edge' ? 'Edge' : checks?.browserKind === 'chrome' ? 'Chrome' : 'unknown'))
@@ -57,7 +61,7 @@ export class ManagementService {
             'Recent activity:')
           for (const e of events.slice(-10)) {
             const ts = Number.isFinite(Date.parse(e.ts)) ? new Date(e.ts).toISOString() : 'unknown time'
-            const action = ['login','request_allow','revoke','unlock','lock','mode','import','update','discord_allow','discord_read','discord_write','discord_revoke'].includes(e.action) ? e.action : 'event'
+            const action = ['session_clear','login','request_allow','revoke','unlock','lock','mode','import','update','discord_allow','discord_read','discord_write','discord_revoke'].includes(e.action) ? e.action : 'event'
             const result = e.result.startsWith('failed') ? 'failed' : e.result === 'denied' ? 'denied' : e.result.startsWith('approved') ? 'approved' : 'recorded'
             lines.push(ts + ' ' + action + ' ' + clean(e.domain).slice(0, 253) + ' ' + result)
           }

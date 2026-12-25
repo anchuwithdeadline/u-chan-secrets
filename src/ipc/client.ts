@@ -54,14 +54,14 @@ export class IpcClient implements CoreApi, ControlApi, DiscordApi, CoordinatedUp
     })
   }
 
-  async login(domain: string, browser?: BrowserKind): Promise<ToolResult> {
+  async login(domain: string, browser?: BrowserKind, fresh = false): Promise<ToolResult> {
     let selected: BrowserKind
     try { selected = browserKind(browser ?? (typeof this.browser === 'function' ? this.browser() : this.browser)) }
     catch { return { ok: false, code: 'browser_unavailable', message: 'browser selection is invalid or changed; run setup and restart the AI session before login' } }
     const response = await this.capabilities()
     try {
       const capability = JSON.parse(response.message)
-      if (response.ok && capability.protocol === 3 && Array.isArray(capability.features) && capability.features.includes('verified_session_transfer')) return this.call('login', { domain, browser: selected })
+      if (response.ok && capability.protocol === 3 && Array.isArray(capability.features) && capability.features.includes('verified_session_transfer')) return this.call('login', { domain, browser: selected, ...(fresh ? { fresh } : {}) })
     } catch {}
     return { ok: false, code: 'unsupported_service', message: 'verified login requires a reachable V5 service; update the installed service before login' }
   }
@@ -79,10 +79,13 @@ export class IpcClient implements CoreApi, ControlApi, DiscordApi, CoordinatedUp
     return this.call('request_allow', { domain, loginUrl, item, ...(selectors ? { selectors } : {}), ...(options !== undefined ? { options } : {}) }, item === '' ? Math.max(this.timeoutMs, 300000) : this.timeoutMs)
   }
   capabilities() { return this.call('capabilities') }
-  private async extensionCall(feature:'agent_unlock'|'github_broker',method:Method,params:Record<string,unknown>={}):Promise<ToolResult>{
+  private async extensionCall(feature:'sessions'|'agent_unlock'|'github_broker',method:Method,params:Record<string,unknown>={}):Promise<ToolResult>{
     const response=await this.capabilities()
     try{const cap=JSON.parse(response.message);if(response.ok&&cap.protocol===3&&Array.isArray(cap.features)&&cap.features.includes(feature))return this.call(method,params,Math.max(this.timeoutMs,240000))}catch{}
     return {ok:false,code:'unsupported_service',message:feature+' requires a matching installed service upgrade'}
+  }
+  sessions(browser: BrowserKind, clearHost?: string) {
+    return this.extensionCall('sessions', 'sessions', { browser, ...(clearHost === undefined ? {} : { clearHost }) })
   }
   requestUnlock(){return this.extensionCall('agent_unlock','request_unlock')}
   githubRequestAllow(proposal:unknown){const parsed=githubProposalSchema.safeParse(proposal);return parsed.success?this.extensionCall('github_broker','github_request_allow',{proposal:parsed.data}):Promise.resolve({ok:false,message:'invalid GitHub connection policy'})}

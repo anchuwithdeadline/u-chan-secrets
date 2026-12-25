@@ -61,7 +61,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<SetupRepo
     r.restartRequired ||= pw?.state === 'fail'
     const ids: Record<string, string> = { registration: 'install_service', service: 'install_service', ipc: 'install_service',
       version: 'update_service', assets: 'repair_permissions', permissions: 'repair_permissions', service_browser: 'start_browser', chrome: 'start_browser',
-      browser_target: 'configure_mcp', browser_identity: 'start_browser', playwright: 'configure_mcp', uac: 'review_uac' }
+      browser_busy: 'wait_for_browser', browser_target: 'configure_mcp', browser_identity: 'start_browser', playwright: 'configure_mcp', uac: 'review_uac' }
     for (const c of r.checks) if (c.nextAction) {
       const id = c.id === 'vault' ? c.state === 'pass' ? 'unlock_vault' : 'authenticate_vault' : ids[c.id] ?? 'configure_mcp'
       action(id, c.nextAction, c.required && c.state !== 'pass')

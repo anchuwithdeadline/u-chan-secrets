@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { configureClaude } from '../src/client/claude-setup.js'
 const dirs: string[] = []
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
-const pw = (endpoint = 'http://127.0.0.1:9222') => ({ type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest', '--cdp-endpoint', endpoint], env: {} })
+const pw = (endpoint = 'http://127.0.0.1:9222') => ({ type: 'stdio', command: 'C:\\Node\\node.exe', args: ['C:\\U Chan\\dist\\u-chan-playwright.js', '--agent', 'claude', '--cdp-endpoint', endpoint], env: {} })
 async function fixture(servers?: Record<string, any>) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'ucs-claude-'))); dirs.push(home)
   const configPath = join(home, '.claude.json'), configDir = join(home, '.claude')

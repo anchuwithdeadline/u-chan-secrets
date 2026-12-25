@@ -76,7 +76,7 @@ Remove-Item Env:\BW_SESSION -ErrorAction SilentlyContinue
 Remove-Item Env:\BITWARDENCLI_APPDATA_DIR
 ```
 
-**Do not use `scripts/debug-install.bat` as a V3 setup or upgrade path.** That legacy script invokes uninstall, which deletes service data, and exports protected settings into the checkout. Use the CLI installer above.
+The legacy `scripts/debug-install.bat` and its `migrate.bat` wrapper are disabled. Use the CLI installer above.
 
 #### macOS
 
@@ -107,7 +107,27 @@ u-chan setup --apply --start-browser
 
 The first command only inspects. The second registers `u-chan-secrets` and a shared-CDP `playwright` server for every Codex and Claude Code CLI found on PATH, saves the browser choice, and starts the dedicated browser. Pass `--client codex`, `--client claude`, or `--client all` to choose clients explicitly, `--browser edge` to use Edge instead of the default Chrome, and `--replace-existing` to replace recognized simple registrations. Restart the AI session when setup reports `restart required: true`. See the [setup reference](#setup-reference) for states, backups, and exit codes.
 
-**macOS and other MCP clients.** Register the absolute path to the thin client manually:
+**Windows browser reservations.** After building this checkout, use the following command from a normal terminal to migrate existing simple Playwright registrations. Setup backs up the configuration before changing it. Restart the affected AI sessions afterwards.
+
+```powershell
+node dist/cli.js setup --apply --replace-existing
+node dist/cli.js status
+```
+
+The Windows launcher runs the Playwright MCP bundled with the project's Playwright dependency. It reserves the configured CDP port when Playwright connects, so starting an idle AI session or listing tools never holds the browser. Another managed client waits up to five seconds before receiving a busy response (HTTP 409). Finish with `browser_close` to disconnect and release the reservation. Closing the client, losing the CDP connection or a launcher crash also releases it. An idle **connected** client keeps ownership.
+
+For Antigravity, configure its Playwright stdio server manually with an absolute Node command and these arguments, replacing the example path with your built checkout:
+
+```json
+{
+  "command": "node",
+  "args": ["C:/path/to/u-chan-secrets/dist/u-chan-playwright.js", "--agent", "antigravity", "--cdp-endpoint", "http://127.0.0.1:9222"]
+}
+```
+
+For parallel browsing, start a separate browser profile on another port such as `9223` and configure the second launcher with that endpoint. Each profile has its own sign-ins. The launcher never silently redirects a session. U-Chan login still requires the configured service and desktop targets to match.
+
+**macOS and other MCP clients using direct CDP.** Direct connections do not participate in reservations. Register the absolute path to the thin client manually:
 
 ```sh
 claude mcp add u-chan-secrets -- node "/absolute/path/to/u-chan-secrets/dist/index.js"
@@ -185,7 +205,10 @@ In Windows PowerShell, use `u-chan.cmd` if execution policy blocks npm's `.ps1` 
 | `doctor [--json]` | Read-only diagnostic report and safe next actions |
 | `setup [--client codex\|claude\|all] [--browser chrome\|edge] [--apply] [--replace-existing] [--start-browser] [--json]` | Windows desktop inspection and explicit Codex and/or Claude Code/browser setup; without `--client`, configures every client CLI found on PATH |
 | `allow [<domain>] --login-url <https-url> [--item <name\|id>] [--once\|--minutes N\|--permanent] [--success-url URL\|--success-selector SELECTOR]` | Propose a scoped grant through protected approval |
-| `manage` | Native status, grant pages, recent activity, lock/unlock, and revocation |
+| `status` | Windows managed reservations for ports 9222, 9223 and the configured CDP port, with agent and launcher PID |
+| `manage` | Native status, grant counts and pages, recent activity, lock/unlock, and revocation |
+| `sessions` | Windows only. Inspect open tabs and cookie presence for website grants in the selected dedicated profile |
+| `sessions clear <host>` | Windows only. Request protected confirmation to clear local state for one exact host |
 | `unlock` | Request the protected master-password prompt |
 | `lock` | Forget the service's vault session and request vault lock |
 | `mode <easy\|hardcore>` | Change approval mode; lowering protection requires a protected password check |
@@ -193,7 +216,15 @@ In Windows PowerShell, use `u-chan.cmd` if execution policy blocks npm's `.ps1` 
 | `import-v1 [path]` | Approve each imported entry in a protected window; imported grants are permanent |
 | `update [--check] [--json]` | Plan or apply a coordinated compatible desktop/service update, printed as a short summary (`--json` prints the raw result); some changes require trusted reinstall |
 | `install [--mode <easy\|hardcore>] [--phrase <phrase>]` | Privileged install/reinstall; existing settings are preserved |
-| `uninstall` | Privileged removal of the service **and all its data** |
+| `uninstall --confirm-delete-data` | Privileged removal of the service **and all its data**, including backups. Bare `uninstall` refuses removal |
+
+On Windows, `status` and `doctor` check for other agents connected to the selected loopback port. A live competing agent blocks MCP login and the sessions commands. Wait for disconnection or use a separate profile and port. Idle registrations alone do not count. The Windows launcher serializes cooperating Playwright connections. Direct CDP clients can still connect independently. An unreserved port may have unmanaged users. If ownership is unknown, check it manually before sharing a browser.
+
+`u-chan sessions` shows up to 90 approved hosts. A matching tab has the configured URL or visible selector. Cookies alone do not confirm login. Verify the account before taking action. Reuse requires a valid grant and skips vault access and one-use consumption. Without matching evidence, login follows the usual private flow.
+
+For cleanup, run `u-chan sessions clear app.example.com` and check the protected prompt. This also works after revocation. It removes host-only cookies and default HTTPS local storage for **all accounts on that host**, including manual sign-ins. Shared domain cookies, other origins, open tabs and server-side sessions can remain. Use the site's logout function for remote sign-out. No cleanup tool is exposed via MCP.
+
+`manage` counts expired, exhausted, permanent and unused website grants. Counts can overlap. Unused means a one-use grant still has a use left, or a newly approved timed/permanent grant has never requested credentials. Older timed/permanent grants have unknown usage until renewed.
 
 Doctor reports `pass`, `fail`, or `unknown`. Exit 0 means required checks passed; 1 means a required check failed; 2 means required checks remain unknown without a failure. A locked vault is a valid state with an unlock instruction. Unobservable Playwright sharing is advisory; a known mismatch fails doctor. Diagnosis never retrieves credentials, opens an unlock prompt, or changes configuration.
 
@@ -205,9 +236,10 @@ The five AI-facing tools remain:
 
 | Tool | Behavior |
 |---|---|
-| `status` | Vault state, approval mode, and observable Playwright sharing |
+| `status` | Vault state, approval mode, observable Playwright sharing and Windows reservation owners |
+| `doctor` | Run the same read-only desktop and service checks as `u-chan doctor`, including next actions |
 | `request_allow(domain, login_url, item?, selectors?, grant?, success?)` | Request protected approval of the complete entry and duration. Without `item`, the user picks from the vault login items matching `login_url` in a protected window |
-| `login(domain)` | Check/reserve the grant, sign in privately, and transfer permitted session state |
+| `login(domain, fresh?)` | Check the grant and look for approved evidence in open tabs. Set `fresh: true` to skip reuse and run the private sign-in flow |
 | `list_allowed` | Show authorized item/hosts and permanent, timed, expired, or exhausted grant state |
 | `revoke(domain)` | Remove a grant without another approval; waits behind an earlier login |
 
@@ -388,7 +420,7 @@ Connection metadata resides in protected `discord-allowlist.json`; tokens remain
 
 - **Claude Code setup:** `u-chan setup --client claude [--apply] [--replace-existing]` checks the user-scope `u-chan-secrets` and `playwright` registrations in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) and repairs a Playwright entry missing `--cdp-endpoint`. Inspection reads the file without changing it; changes go through `claude mcp remove`/`add-json --scope user` after a backup in `~/.claude/#0 backup`. Custom registrations are preserved and reported for manual configuration.
 - **Multi-client setup:** without `--client`, `u-chan setup` inspects (and with `--apply`, configures) every Codex and Claude Code CLI found on PATH; `--client all` targets both explicitly. Each client is attempted independently, the report lists per-client results, and the overall state is the least ready one.
-- **Daily start:** `u-chan start` starts the selected dedicated browser when its endpoint is down, opens the protected unlock prompt only when the vault is locked, then prints the doctor report. It needs no administrator rights and changes no configuration. It exits 1 if a required check fails or the vault remains locked. Windows only.
+- **Daily start:** `u-chan start` starts the selected dedicated browser when its endpoint is down, opens the protected unlock prompt only when the vault is locked, then prints the doctor report. It needs no administrator rights and changes no configuration. It exits 1 if a required check fails or the vault remains locked, and 2 if required checks remain unknown without failures. Windows only.
 
 ### V5
 

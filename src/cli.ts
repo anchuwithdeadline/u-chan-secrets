@@ -8,8 +8,10 @@ import type { ApprovalMode, ControlApi, CoreApi, ToolResult } from './core/types
 import { IpcClient } from './ipc/client.js'
 import { defaultEndpoint } from './ipc/endpoint.js'
 import { MAX_FRAME, encode } from './ipc/protocol.js'
-import { runDoctor, doctorExitCode, bounded, checkPlaywrightNow, chromeState, safeVersion, SERVICE_DIAGNOSTIC_TIMEOUT_MS, type DiagnosticReport } from './core/doctor.js'
-import { loadConfig } from './core/config.js'
+import { reservationStatus } from './client/reservation.js'
+import { desktopDoctor } from './client/doctor.js'
+import { checkPlaywrightNow, safeCdpOrigin, doctorExitCode, bounded, chromeState, safeVersion, type DiagnosticReport } from './core/doctor.js'
+import { loadConfig, resolveLoginBrowser } from './core/config.js'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { configureCodex, isElevated } from './client/codex-setup.js'
@@ -27,7 +29,7 @@ import { runGithubCli } from './client/github.js'
 import { ensureServiceBitwardenLogin, serviceBwPaths, serviceBwRunner } from './platform/service-bw-login.js'
 import type { GithubApi } from './github/policy.js'
 
-const USAGE = 'usage: u-chan start | install [--mode <easy|hardcore>] [--phrase <phrase>] | uninstall | unlock | lock | mode <easy|hardcore> | import-v1 [path] | audit [limit] | update [--check] [--json] | doctor [--json] | manage | setup [--apply] | allow --login-url <https-url> | discord (see README)'
+const USAGE = 'usage: u-chan start | status | install [--mode <easy|hardcore>] [--phrase <phrase>] | uninstall --confirm-delete-data | unlock | lock | mode <easy|hardcore> | import-v1 [path] | audit [limit] | update [--check] [--json] | doctor [--json] | manage | sessions [clear <host>] | setup [--apply] | allow --login-url <https-url> | discord (see README)'
 
 /** AI client CLIs on PATH. Detection only runs `where`/`which`; it never executes the clients themselves. */
 export function detectClients(platform: NodeJS.Platform = process.platform): Promise<SetupClient[]> {
@@ -43,7 +45,7 @@ export interface CliDeps {
   /** AI client CLIs available on PATH, for `setup` without `--client`. */
   detectClients?: () => Promise<SetupClient[]>
   /** Opens a service client; `timeoutMs` undefined means the IpcClient default. */
-  connect: (opts: { timeoutMs?: number }) => ControlApi & Pick<CoreApi, 'requestAllow'> & Partial<DiscordApi & CoordinatedUpdateApi & GithubApi>
+  connect: (opts: { timeoutMs?: number }) => ControlApi & Pick<CoreApi, 'requestAllow'> & Partial<Pick<CoreApi, 'status'> & DiscordApi & CoordinatedUpdateApi & GithubApi>
   /** Test seam for the coordinated update; `progress` is the line sink main chose for the flags. */
   update?: (checkOnly: boolean, progress: (line: string) => void) => Promise<ToolResult>
   env: NodeJS.ProcessEnv
@@ -118,31 +120,7 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
   const [cmd, arg, ...rest] = argv
   let call: (() => Promise<ToolResult>) | undefined
   let diagnosticEnv = d.env
-  const doctor = d.doctor ?? (() => runDoctor({
-    platform: d.platform,
-    clientVersion: d.clientVersion ?? 'unknown',
-    clientEndpoint: loadConfig(diagnosticEnv, d.platform).cdpEndpoint,
-    browser: loadConfig(diagnosticEnv, d.platform).browser,
-    browserIdentity: d.platform === 'win32' ? async () => {
-      const cfg = loadConfig(diagnosticEnv, d.platform)
-      return (await import('./platform/windows/desktop-browser.js')).inspectDesktopBrowser({ endpoint: cfg.cdpEndpoint, browser: cfg.browser, profile: cfg.browserProfile }, diagnosticEnv)
-    } : undefined,
-    elevation: d.platform === 'win32' ? async () => (await import('./platform/windows/doctor.js')).checkWindowsUac() : undefined,
-    registration: async () => d.platform === 'win32' ? (await import('./platform/windows/doctor.js')).checkWindowsRegistration() : d.platform === 'darwin' ? (await import('./platform/darwin/doctor.js')).checkDarwinRegistration() : 'fail',
-    service: async () => {
-      const r = await d.connect({ timeoutMs: SERVICE_DIAGNOSTIC_TIMEOUT_MS }).diagnose()
-      if (!r.ok) throw new Error('unavailable')
-      const s = JSON.parse(r.message)
-      if (!s || typeof s !== 'object') throw new Error('invalid diagnostics')
-      return s
-    },
-    chrome: () => chromeState(loadConfig(diagnosticEnv, d.platform).cdpEndpoint),
-    playwright: async () => {
-      if (d.platform !== 'win32') return 'unknown'
-      const state = await checkPlaywrightNow(process.pid, loadConfig(diagnosticEnv, d.platform).cdpEndpoint)
-      return state === 'ok' ? 'pass' : state === 'missing' ? 'fail' : 'unknown'
-    },
-  }))
+  const doctor = d.doctor ?? (() => desktopDoctor(d, diagnosticEnv))
   const startBrowser = d.startBrowser ?? launchBrowser
   const printDoctor = (r: DiagnosticReport) => {
     d.out(r.checks.map(c => `${c.state.toUpperCase()} ${c.id}: ${c.message}${c.nextAction ? ' ' + c.nextAction : ''}`).join('\n'))
@@ -201,6 +179,30 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
     else d.out([`Setup: ${r.state}; sharing: ${r.sharing}; restart required: ${r.restartRequired}`, ...(r.clients ?? []).map(c => `${SETUP_CLIENT_NAMES[c.client]}: ${c.state}. ${c.message}`), ...r.actions.map(a => a.message), ...(r.backupPath ? ['Configuration backup: ' + r.backupPath] : []), ...(r.restartRequired ? [RESTART_LINE] : [])].join('\n'))
     return setupExitCode(r)
   }
+  if (cmd === 'status' && arg === undefined) {
+    const cfg = loadConfig(d.env, d.platform)
+    const origin = safeCdpOrigin(cfg.cdpEndpoint)
+    if (!origin) { d.err('Invalid loopback CDP endpoint.'); return 1 }
+    d.out('Browser reservations: ' + await reservationStatus(origin))
+    return 0
+  }
+  if (cmd === 'sessions') {
+    if (d.platform !== 'win32' || (arg !== undefined && (arg !== 'clear' || rest.length !== 1))) {
+      d.err('Windows usage: u-chan sessions [clear <host>]')
+      return 1
+    }
+    try {
+      const browser = resolveLoginBrowser(d.env, d.platform)
+      if (await checkPlaywrightNow(process.pid, loadConfig(d.env, d.platform).cdpEndpoint) === 'busy') {
+        d.err('Another agent is connected to the dedicated browser. Wait for it to disconnect.')
+        return 1
+      }
+      const r = await d.connect({ timeoutMs: 240000 }).sessions?.(browser, rest[0])
+      if (r?.ok) { d.out(r.message); return 0 }
+      d.err(r?.message ?? 'Update the installed service.')
+    } catch { d.err('Cannot inspect the dedicated browser. Run u-chan doctor.') }
+    return 1
+  }
   if (cmd === 'start' && arg === undefined) {
     // Daily routine: dedicated browser, vault unlock through the protected prompt, then a doctor summary.
     if (d.platform !== 'win32') { d.err('u-chan start supports Windows only; start the browser and run u-chan unlock manually.'); return 1 }
@@ -215,17 +217,17 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
     if (await chromeState(cfg.cdpEndpoint) === 'pass') d.out('Browser: ready.')
     else if (await bounded(() => startBrowser(cfg.browser, d.env, false), false, 25000)) d.out('Browser: started.')
     else d.err('Browser: could not start the dedicated browser; run u-chan doctor.')
-    let vault: unknown
-    try { const r = await d.connect({ timeoutMs: SERVICE_DIAGNOSTIC_TIMEOUT_MS }).diagnose(); vault = r.ok ? JSON.parse(r.message)?.vault : undefined } catch { vault = undefined }
-    if (vault === 'unlocked') d.out('Vault: unlocked.')
-    else if (vault === 'locked') {
+    // The lightweight status call avoids a second privileged permission scan before unlock.
+    const status = await d.connect({ timeoutMs: 10000 }).status?.().catch(() => undefined)
+    if (status?.ok) d.out('Vault: unlocked.')
+    else if (status?.message.startsWith('vault: locked;')) {
       const r = await d.connect({}).unlock()
       if (r.ok) d.out('Vault: ' + r.message)
       else d.err('Vault: ' + r.message)
     }
     const report = await doctor()
     printDoctor(report)
-    return doctorExitCode(report) === 1 || report.checks.some(c => c.id === 'vault' && c.nextAction === 'Run u-chan unlock.') ? 1 : 0
+    return report.checks.some(c => c.id === 'vault' && c.nextAction === 'Run u-chan unlock.') ? 1 : doctorExitCode(report)
   }
   if (cmd === 'doctor' && (arg === undefined || arg === '--json') && rest.length === 0) {
     if (arg === undefined) d.err('Running checks (can take up to a minute)...')
@@ -266,7 +268,11 @@ export async function main(argv: string[], d: CliDeps): Promise<number> {
       }
       return { ok: false, message: `install is not supported on ${d.platform} yet` }
     }
-  } else if (cmd === 'uninstall' && arg === undefined) {
+  } else if (cmd === 'uninstall') {
+    if (arg !== '--confirm-delete-data' || rest.length) {
+      d.err('Uninstall permanently deletes service data, grants, audit history and backups. To confirm, run u-chan uninstall --confirm-delete-data. For upgrades use u-chan update.')
+      return 1
+    }
     call = async () => {
       if (d.uninstall) return d.uninstall()
       if (d.platform === 'win32') {
