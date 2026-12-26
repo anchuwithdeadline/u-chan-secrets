@@ -40,7 +40,7 @@ async function attach(req: IncomingMessage, socket: Duplex, signal: AbortSignal)
   socket.once('close', () => lease.close())
   if (socket.destroyed) { lease.close(); return }
   // Legacy clients do not participate in the pipe. Keep the existing live-connection check.
-  const state = await checkPlaywrightNow(process.pid, origin)
+  const state = await checkPlaywrightNow(process.pid, origin, 'reserved')
   if (socket.destroyed) return
   if (state === 'busy') return busy()
   if (state === 'unknown') throw new Error('Browser ownership unavailable')

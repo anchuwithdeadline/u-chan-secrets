@@ -58,8 +58,16 @@ const PS_LIST =
   '$h = @(Get-NetTCPConnection -State Established -RemotePort $port -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -in "127.0.0.1","::1","::ffff:127.0.0.1" } | Select-Object -ExpandProperty OwningProcess -Unique); ' +
   '@{ processes=$p; holders=$h } | ConvertTo-Json -Compress -Depth 3'
 
+// Only the launcher already holding the pipe can skip process discovery on an idle port.
+// Cold CIM/NetTCPConnection startup can exceed the WebSocket handshake timeout.
+const IDLE_PORT_CHECK =
+  "$ErrorActionPreference='Stop'; " +
+  '$connections=[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections(); ' +
+  "if (-not ($connections | Where-Object { $_.State -eq 'Established' -and $_.RemoteEndPoint.Port -eq $port })) { 'idle'; exit }; " +
+  "$ErrorActionPreference='Continue'; "
+
 /** Lists processes via PowerShell/CIM; returns 'unknown' on any failure. */
-export async function checkPlaywrightNow(selfPid = process.pid, expectedEndpoint?: string): Promise<PlaywrightCheck> {
+export async function checkPlaywrightNow(selfPid = process.pid, expectedEndpoint?: string, mode: 'diagnose' | 'reserved' = 'diagnose'): Promise<PlaywrightCheck> {
   if (process.platform !== 'win32') return 'unknown'
   try {
     const origin = safeCdpOrigin(expectedEndpoint)
@@ -67,11 +75,12 @@ export async function checkPlaywrightNow(selfPid = process.pid, expectedEndpoint
     const stdout = await new Promise<string>((resolve, reject) =>
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', '$port=' + port + '; ' + PS_LIST],
+        ['-NoProfile', '-NonInteractive', '-Command', '$port=' + port + '; ' + (mode === 'reserved' ? IDLE_PORT_CHECK : '') + PS_LIST],
         { timeout: 15000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
         (err, out) => (err ? reject(err) : resolve(String(out))),
       ),
     )
+    if (mode === 'reserved' && stdout.trim() === 'idle') return 'not_found'
     const { processes: raw, holders } = JSON.parse(stdout) as { processes: { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null }[]; holders: number[] }
     const procs = raw.map((r) => ({ pid: r.ProcessId, ppid: r.ParentProcessId, name: r.Name ?? '', cmd: r.CommandLine ?? '' }))
     // The launcher may still be probing the browser before its first CDP socket exists.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.3.1
+
+- The Windows Playwright launcher checks the TCP table first after reserving the browser. When the port has no connected clients, it can attach without waiting for process discovery. Occupied ports still go through the existing ownership check.
+- This is the first public 5.3 release. The 5.3.0 tag failed Windows checks before publication.
+
 ## 5.3.0
 
 - Managed Windows Playwright clients reserve the browser port on connection and release it on disconnect or crash. `u-chan status` and MCP `status` report owners. Migrate existing simple registrations with `u-chan setup --apply --replace-existing` and restart affected AI sessions. Antigravity requires manual registration.
